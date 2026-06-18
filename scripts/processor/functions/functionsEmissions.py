@@ -186,7 +186,7 @@ def carregar_vkt_city(postos_ibama,postos_anp,desg_consumo, cidade, shp_cells,mu
                                          desg_consumo_city, shp_cells,mun)
         
     return desg_consumo_city , prop
-# #%%
+#%%
 # import pandas as pd
 # import geopandas as gpd
 # import matplotlib.pyplot as plt

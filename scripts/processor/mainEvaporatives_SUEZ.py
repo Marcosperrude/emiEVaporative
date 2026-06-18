@@ -8,6 +8,7 @@ import matplotlib.pyplot as plt
 import numpy as np 
 from functionsEmissionFactors import carRefuelingEF, rvp
 from functionsEmissions import carregar_vkt_city, processar_combustivel, filtragempostos , filtragemcelulas
+import calendar
 # =============================================================================
 # import warnings
 # =============================================================================
@@ -134,7 +135,7 @@ def process_city(mun_grid, temp, postos_ibama, postos_anp, desg_consumo,
         resultado_final = []
        
         for i in mun_grid:
-            # i = 3550308
+            # i = 5002704
             try:
                 mun = shp_mun[shp_mun['CD_MUN'] == i]
                 df_temp_city = temp[temp["CD_MUN"] == i].sort_values("datetime")
@@ -152,7 +153,24 @@ def process_city(mun_grid, temp, postos_ibama, postos_anp, desg_consumo,
                 # grid_postos = gpd.sjoin(mun_postos, shp_cells, how='inner', predicate='within')
                 
                 if desg_consumo_city.empty:
-                    continue
+                    cells_mun = gpd.sjoin(
+                        shp_cells[['fid', 'geometry']],mun, how='inner',
+                        predicate='intersects')
+                    cell_ids = cells_mun['fid'].unique()
+                    
+                    # Série horária completa do mês
+                    datetimes = pd.date_range(
+                        start=f"{ano}-{mes_num:02d}-01 00:00:00",
+                        end=f"{ano}-{mes_num:02d}-{calendar.monthrange(ano, mes_num)[1]:02d} 23:00:00",
+                        freq="h")
+                    
+                    desg_consumo_city = (pd.MultiIndex.from_product([datetimes, cell_ids],
+                                names=['date_range', 'cell_id']).to_frame(index=False))
+                
+                    # Mantém o mesmo formato esperado pela processar_combustivel
+                    desg_consumo_city['city_id'] = i
+                    desg_consumo_city['vkt_fraction'] = 0.0
+                    desg_consumo_city['vkt_fraction_corrigido'] = 0.0
 
                 temp_hour = df_temp_city[df_temp_city["month"] == mes_num].reset_index()
                 resultados = []
@@ -251,8 +269,6 @@ for ano in anos:
         # mes= 202312
 
         mes_num = int(str(mes)[-2:])
-        if mes_num not in meses:
-            continue
 
         temp = pd.read_csv(tempPath + f"/temperatura_cidade_{ano}_{mes_num:02d}.csv")
         temp["datetime"] = pd.to_datetime(temp[["year", "month", "day", "hour"]])
@@ -260,7 +276,8 @@ for ano in anos:
 
         for grid_nome in grids_suez:
             # grid_nome ='CORUMBA'
-            
+            # grid_nome = 'CAMPO_GRANDE'
+            # 
             
             mes_num = int(str(mes)[-2:])
             shp_grid = shp[grid_nome]
@@ -314,3 +331,228 @@ for ano in anos:
                 nome_arquivo = os.path.join(outPath,'Suez', grid_nome, f"agregado_emissoes_{ano}", f"{grid_nome}_{ano}-{mes}-{dia:02}.parquet")
                 emissoes_dia.to_parquet(nome_arquivo, index=False)
                 print(f"{grid_nome} - dia {dia:02}-{mes}-{ano} salvo")
+#%%
+
+import os
+import pandas as pd
+import geopandas as gpd
+import matplotlib.pyplot as plt
+
+# ======================================================
+# CONFIGURAÇÕES
+# ======================================================
+ano_plot = 2023
+grid_nome = "CAMPO_GRANDE"
+
+# ======================================================
+# CARREGA O GRID ORIGINAL
+# ======================================================
+shp_cells = gpd.read_file(
+    os.path.join(
+        dataPath,
+        "SUEZ_ref2023",
+        grid_nome,
+        f"GRIDDOT2D_{grid_nome}_500m_2023-01-01.gpkg"
+    )
+).to_crs("EPSG:4326")
+shp_cells['fid'] = shp_cells.index
+
+print("Grid carregado:")
+print(shp_cells.shape)
+print(shp_cells.columns)
+
+# ======================================================
+# LEITURA DAS EMISSÕES MENSAIS
+# ======================================================
+dados_ano = []
+
+for mes in range(1, 13):
+
+    mes_str = f"{mes:02}"
+
+    nome_arquivo = os.path.join(
+        outPath,
+        "Suez",
+        grid_nome,
+        f"emissoes_{ano_plot}_{mes_str}",
+        f"{grid_nome}_{ano_plot}_{mes_str}.parquet"
+    )
+
+    if not os.path.exists(nome_arquivo):
+        print(f"Arquivo não encontrado: {nome_arquivo}")
+        continue
+
+    print(f"Lendo {nome_arquivo}")
+
+    df = pd.read_parquet(nome_arquivo)
+
+    df["datetime"] = pd.to_datetime(df["datetime"])
+
+    dados_ano.append(df)
+
+if len(dados_ano) == 0:
+    raise ValueError("Nenhum arquivo encontrado.")
+
+# ======================================================
+# CONCATENA O ANO
+# ======================================================
+emissoes_ano = pd.concat(dados_ano, ignore_index=True)
+
+print("\nDimensão emissões:")
+print(emissoes_ano.shape)
+
+# ======================================================
+# IDENTIFICA AS COLUNAS VOC
+# ======================================================
+cols_voc = [
+    c for c in emissoes_ano.columns
+    if c.startswith("VOC_")
+]
+
+print("\nColunas VOC:")
+print(cols_voc)
+
+# ======================================================
+# AGREGA PARA EMISSÃO ANUAL
+# ======================================================
+emissao_anual = (
+    emissoes_ano
+    .groupby("cell_id")[cols_voc]
+    .sum()
+    .reset_index()
+)
+
+# VOC total anual
+emissao_anual["VOC_total"] = (
+    emissao_anual[cols_voc]
+    .sum(axis=1)
+)
+
+print("\nEmissão anual:")
+print(emissao_anual.head())
+
+print("\nSoma anual total:")
+print(emissao_anual["VOC_total"].sum())
+
+# ======================================================
+# MERGE COM O GRID
+# ======================================================
+gdf_emissao = shp_cells.merge(
+    emissao_anual,
+    left_on="fid",
+    right_on="cell_id",
+    how="left"
+)
+
+# células sem emissão recebem zero
+gdf_emissao["VOC_total"] = (
+    gdf_emissao["VOC_total"]
+    .fillna(0)
+)
+
+print("\nTotal de células:")
+print(len(gdf_emissao))
+
+print("Células com emissão > 0:")
+print((gdf_emissao["VOC_total"] > 0).sum())
+
+# ======================================================
+# BUFFER PARA VISUALIZAÇÃO
+# ======================================================
+
+# ======================================================
+# PLOT
+# ======================================================
+fig, ax = plt.subplots(figsize=(16, 16))
+
+# Municípios do Brasil
+shp_mun.boundary.plot(
+    ax=ax,
+    color="lightgray",
+    linewidth=0.2
+)
+
+# Municípios pertencentes ao grid
+shp_mun[
+    shp_mun["CD_MUN"].isin(mun_grid)
+].boundary.plot(
+    ax=ax,
+    color="black",
+    linewidth=1.5
+)
+
+# Contorno de TODAS as células do grid
+gdf_emissao.boundary.plot(
+    ax=ax,
+    color="red",
+    linewidth=0.2,
+    alpha=0.5
+)
+
+# Preenchimento das emissões
+gdf_emissao.plot(
+    column="VOC_total",
+    ax=ax,
+    cmap="viridis",
+    legend=True,
+    edgecolor="none",      # não desenha borda novamente
+    legend_kwds={
+        "label": "VOC anual acumulado"
+    },
+    missing_kwds={
+        "color": "white",
+        "label": "Sem emissão"
+    }
+)
+
+ax.set_title(
+    f"{grid_nome} - Emissão anual acumulada ({ano_plot})"
+)
+
+ax.set_axis_off()
+
+plt.show()
+
+# ======================================================
+# SÉRIE TEMPORAL ANUAL
+# ======================================================
+serie = (
+    emissoes_ano
+    .groupby("datetime")[cols_voc]
+    .sum()
+)
+
+serie["VOC_total"] = serie.sum(axis=1)
+
+fig, ax = plt.subplots(figsize=(15, 5))
+
+ax.plot(
+    serie.index,
+    serie["VOC_total"]
+)
+
+ax.set_title(
+    f"{grid_nome} - Série temporal anual ({ano_plot})"
+)
+
+ax.set_xlabel("Data")
+ax.set_ylabel("VOC total")
+
+ax.grid()
+
+plt.show()
+
+# ======================================================
+# DIAGNÓSTICO
+# ======================================================
+print("\nVOC total anual:")
+print(gdf_emissao["VOC_total"].describe())
+
+print("\nVOC anual do grid:")
+print(gdf_emissao["VOC_total"].sum())
+
+print("\nNúmero de células com emissão:")
+print((gdf_emissao["VOC_total"] > 0).sum())
+
+print("\nNúmero de células com emissão zero:")
+print((gdf_emissao["VOC_total"] == 0).sum())
