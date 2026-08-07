@@ -135,7 +135,7 @@ def process_city(mun_grid, temp, postos_ibama, postos_anp, desg_consumo,
         resultado_final = []
        
         for i in mun_grid:
-            # i = 5002704
+            # i = 4314902
             try:
                 mun = shp_mun[shp_mun['CD_MUN'] == i]
                 df_temp_city = temp[temp["CD_MUN"] == i].sort_values("datetime")
@@ -242,14 +242,14 @@ def process_city(mun_grid, temp, postos_ibama, postos_anp, desg_consumo,
 
         emissoes_grid = pd.concat(resultado_final, ignore_index=True)
         emissoes_grid = emissoes_grid.drop(columns=['city_id'], errors='ignore').groupby(
-            ["cell_id", "datetime"], as_index=False).sum(numeric_only=True)
+            ["cell_id", "datetime"]).sum(numeric_only=True)
 
       
-        filename_parquet = f"{outPath}/Suez/{grid_nome}/emissoes_{ano}_{str(mes_num).zfill(2)}/{grid_nome}_{ano}_{str(mes_num).zfill(2)}.parquet"
+        filename_parquet = f"{outPath}/Suez/{grid_nome}/emissoes_{ano}_{str(mes_num).zfill(2)}/{ano}_{str(mes_num).zfill(2)}.parquet"
 
         os.makedirs(os.path.dirname(filename_parquet), exist_ok=True)
 
-        emissoes_grid.to_parquet(filename_parquet, index=False)
+        emissoes_grid.to_parquet(filename_parquet, index=True)
 
         print(f'GRID {grid_nome} salvo - {ano}-{mes_num:02d}')
 
@@ -275,7 +275,7 @@ for ano in anos:
         temp = temp.set_index("datetime")
 
         for grid_nome in grids_suez:
-            # grid_nome ='CORUMBA'
+            # grid_nome ='PORTO_ALEGRE'
             # grid_nome = 'CAMPO_GRANDE'
             # 
             
@@ -309,27 +309,20 @@ for ano in anos:
         for grid_nome in grids_suez:
 
             emiPath = os.path.join(outPath, "Suez", grid_nome, f"emissoes_{ano}_{mes}")
-            nome_arquivo_grid = os.path.join(emiPath, f"{grid_nome}_{ano}_{mes}.parquet")
+            nome_arquivo_grid = os.path.join(emiPath, f"{ano}_{mes}.parquet")
 
-            if not os.path.exists(nome_arquivo_grid):
-                print(f'Arquivo não encontrado: {nome_arquivo_grid}')
-                continue
 
             emissoes = pd.read_parquet(nome_arquivo_grid)
+            for dia in sorted(emissoes.index.get_level_values('datetime').day.unique()):
 
-            emissoes['datetime'] = pd.to_datetime(emissoes['datetime'])
-            emissoes = emissoes[emissoes['datetime'].dt.month == int(mes)]
+                mask = emissoes.index.get_level_values('datetime').day == dia
+                emissoes_dia = emissoes.loc[mask]
 
-            for dia in sorted(emissoes['datetime'].dt.day.unique()):
+                os.makedirs(os.path.join(outPath, 'Suez', grid_nome, f"emissoes_{ano}"), exist_ok=True)
+                nome_arquivo = os.path.join(outPath, 'Suez', grid_nome, f"emissoes_{ano}", f"{ano}-{mes}-{dia:02}.parquet")
 
-                emissoes_dia = emissoes[emissoes['datetime'].dt.day == dia]
+                emissoes_dia.to_parquet(nome_arquivo)
 
-                emissoes_dia = emissoes_dia.groupby(["datetime","cell_id"], as_index=False).sum(numeric_only=True)
-
-                os.makedirs(os.path.join(outPath, 'Suez',grid_nome, f"agregado_emissoes_{ano}"), exist_ok=True)
-
-                nome_arquivo = os.path.join(outPath,'Suez', grid_nome, f"agregado_emissoes_{ano}", f"{grid_nome}_{ano}-{mes}-{dia:02}.parquet")
-                emissoes_dia.to_parquet(nome_arquivo, index=False)
                 print(f"{grid_nome} - dia {dia:02}-{mes}-{ano} salvo")
 #%%
 

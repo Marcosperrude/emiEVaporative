@@ -14,7 +14,7 @@ Date: October 9, 2025
 from scipy.optimize import curve_fit
 
 
-# 3rd-order polynomial function used to fit the RVP curve as a function of
+# 3rd-order polynomial function used to fit the RVP curve acs a function of
 # the ethanol percentage in the fuel.
 def func(x, a, b, c, d):
     """

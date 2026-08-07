@@ -236,6 +236,7 @@ def process_city(cidade, temp, postos_ibama, postos_anp, desg_consumo, shp_cells
             return
 
 # %%
+import calendar
 def process_city(cidade, temp, postos_ibama, postos_anp, desg_consumo,
                  shp_cells, combustiveis, voc_density, ConBen, ano, mes,mun):
     with warnings.catch_warnings():
@@ -250,8 +251,24 @@ def process_city(cidade, temp, postos_ibama, postos_anp, desg_consumo,
        
         # Se a cidade nao  possuir VKT, pular a itineração
         if desg_consumo_city.empty:
-            cidades_sem_vkt.append((cidade))
-            return
+            cells_mun = gpd.sjoin(
+                shp_cells[['fid', 'geometry']],mun, how='inner',
+                predicate='intersects')
+            cell_ids = cells_mun['fid'].unique()
+            
+            # Série horária completa do mês
+            datetimes = pd.date_range(
+                start=f"{ano}-{mes_num:02d}-01 00:00:00",
+                end=f"{ano}-{mes_num:02d}-{calendar.monthrange(ano, mes_num)[1]:02d} 23:00:00",
+                freq="h")
+            
+            desg_consumo_city = (pd.MultiIndex.from_product([datetimes, cell_ids],
+                        names=['date_range', 'cell_id']).to_frame(index=False))
+        
+            # Mantém o mesmo formato esperado pela processar_combustivel
+            desg_consumo_city['city_id'] = cidade
+            desg_consumo_city['vkt_fraction'] = 0.0
+            desg_consumo_city['vkt_fraction_corrigido'] = 0.0
         
         # Filtrar a temperatura média da cidade para o mes analisado
         temp_hour = df_temp_city[df_temp_city["month"] == mes_num].reset_index()
@@ -265,12 +282,14 @@ def process_city(cidade, temp, postos_ibama, postos_anp, desg_consumo,
                 # Obter o consumo do combustivel 
                 # consumo_combsutivel = sheet_volume[sheet_volume["NOM_GRUPO_PRODUTO"] == comb]
                 # comb = 'AEHC'
+                # props  = '93'
     
                 # Volume mensal consumido da cidade e do combustível em Litros
                 volume_mensal = sheet_volume[
                     (sheet_volume["COD_LOCALIDADE_IBGE_D"] == cidade) &
                     (sheet_volume["NOM_GRUPO_PRODUTO"] == comb)
                 ][mes]* 1000
+                
                 
                 # Se o volume for vazio, pula para outro combustivel
                 if volume_mensal.empty:
@@ -280,6 +299,7 @@ def process_city(cidade, temp, postos_ibama, postos_anp, desg_consumo,
                 # Multiplicar volume mensal pela proporção de consumo de combustivel
                 volume_mensal = volume_mensal * ConBen.loc[ConBen['Ano'] == ano][
                     props['desag']].values
+                volume_mensal = volume_mensal * prop
                 
                 # Filtrar densidade do VOC pelo combustivel
                 voc_density_comb = voc_density[[props["voc_density"] ,'temp_C']]
@@ -299,10 +319,32 @@ def process_city(cidade, temp, postos_ibama, postos_anp, desg_consumo,
                 df_comb = processar_combustivel(desg_consumo_city, temp_hour, 
                                                 cidade, mes, comb, props, volume_mensal, 
                                                 props["ethanolPerc"], EFCarRefueling_hour, rvpCurve,
-                                                EFSubmergedFilling, EFTankBreathing , voc_density_comb,)
+                                                EFSubmergedFilling, EFTankBreathing , voc_density_comb)
                
                 df_comb['datetime'] = df_comb['datetime'] + pd.Timedelta(hours=3)
-                # Armazenar os resultados
+                df_comb = df_comb[(df_comb['datetime'].dt.year == ano) &
+                        (df_comb['datetime'].dt.month == mes_num)].copy()
+                df_comb = df_comb.dropna(
+                    subset=[f'VOC_{comb}_{props["ethanolPerc"]}_Porc(g)'],
+                    how='all')
+                data_to_concat = []
+                for cell_id in df_comb['cell_id'].unique():
+                    
+                    emiss_cell = df_comb[df_comb['cell_id'] == cell_id].copy()
+                    emiss_cell = emiss_cell.sort_values(['cell_id','datetime']).reset_index(drop=True)
+                    primeira_hora = emiss_cell.loc[emiss_cell['datetime'].dt.hour == 3].iloc[[0]].copy()
+                    hora_2 = primeira_hora.copy()
+                    hora_2['datetime'] = hora_2['datetime'] - pd.Timedelta(hours=1)
+                    hora_1 = primeira_hora.copy()
+                    hora_1['datetime'] = hora_1['datetime'] - pd.Timedelta(hours=2)
+                    hora_0 = primeira_hora.copy()
+                    hora_0['datetime'] = hora_0['datetime'] - pd.Timedelta(hours=3)
+                    data_to_concat.append(hora_0)
+                    data_to_concat.append(hora_1)
+                    data_to_concat.append(hora_2)
+                    data_to_concat.append(emiss_cell)
+                df_comb = pd.concat(data_to_concat, ignore_index=True)
+                df_comb = df_comb.sort_values(['cell_id','datetime']).reset_index(drop=True)
                 resultados.append(df_comb)
                 
             except Exception as e:
@@ -374,11 +416,11 @@ for ano in anos:
             ConBen=ConBen,
             ano=ano,
             mes=mes,
-            mun = shp_mun[shp_mun['CD_MUN'] == cidade]
+            mun=shp_mun
         )
         
         with Pool(processes=n_processors) as p:
-            p.map(process_city_partial, cidades)
+            p.map(process_city_partial, cidades[:3])
             # for _ in tqdm(p.imap_unordered(process_city_partial, cidades), total=len(cidades)):
                 # pass
             

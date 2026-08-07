@@ -118,9 +118,13 @@ def filtragemcelulas(postos_ibama, postos_anp, desg_consumo_city,
             postos_anp_loc,
             geometry=gpd.points_from_xy(postos_anp_loc["Longitude"], postos_anp_loc["Latitude"]),
             crs=shp_cells.crs  )
-    mun_postos = gpd.sjoin(gdf, mun, how='inner', predicate='within')
-    mun_postos = mun_postos.drop(columns=['index_right'], errors='ignore')
+   
+    # gdf.to_file('/home/marcos/Documents/emiEvaporative/outputs/postos.gpkg')
     
+    mun_postos = gpd.sjoin(gdf, mun, how='inner', predicate='within')
+    
+    mun_postos = mun_postos.drop(columns=['index_right'], errors='ignore')
+
     # gdf = mun_postos
     # Identification of the cells where each station falls           
     gdf_com_cells = gpd.sjoin(
@@ -139,7 +143,8 @@ def filtragemcelulas(postos_ibama, postos_anp, desg_consumo_city,
     
     # Get list of cells that have at least one station
     celulas_com_postos = gdf_com_cells["fid"].unique()
-    
+
+
     # Filter consumption DataFrame to include only these cells
     desg_filtrado = desg_consumo_city[
         desg_consumo_city["cell_id"].isin(celulas_com_postos)
@@ -444,7 +449,7 @@ def processar_combustivel(desg_consumo_city, temp_hour, cidade, mes, comb, props
     
     # ethanolPerc = props["ethanolPerc"]
     # Fuel consumption per hour according to VKT
-    desg_consumo_city["cons_hour"] = float(volume_mensal) * desg_consumo_city["vkt_fraction_corrigido"]
+    desg_consumo_city["cons_hour"] = float(volume_mensal.iloc[0]) * desg_consumo_city["vkt_fraction_corrigido"]
 
     desg_consumo_city_m = desg_consumo_city.reset_index().rename(columns={"date_range": "datetime"})
     
